@@ -1,0 +1,101 @@
+# Backend deploy: build, push, migrate, then release.
+#
+#   gcloud builds submit --config cloudbuild.yaml .
+#
+# Substitutions let one file serve every environment:
+#   --substitutions=_REGION=asia-southeast1,_SERVICE=quizrush-api
+
+substitutions:
+  _REGION: asia-southeast1
+  _REPO: quizrush
+  _SERVICE: quizrush-api
+  _RUNTIME_SA: quizrush-run@${PROJECT_ID}.iam.gserviceaccount.com
+  # Serverless VPC connector — Memorystore has no public IP, so Cloud Run reaches Redis only
+  # through one. Leave empty to deploy without Redis (single-instance, degraded fan-out).
+  _VPC_CONNECTOR: quizrush-connector
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:${SHORT_SHA}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest
+
+steps:
+  # Lint and tests belong in CI (GitHub Actions), not here — this file's job is to ship a
+  # verified commit, not to re-verify it.
+
+  - id: pull-cache
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - docker pull ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest || exit 0
+
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    dir: backend
+    args:
+      - build
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest
+      - -t=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:${SHORT_SHA}
+      - -t=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:latest
+      - .
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, --all-tags, "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api"]
+
+  # Migrations run as a one-shot Cloud Run job BEFORE the new revision takes traffic. Running
+  # them at container startup would mean every cold start races every other one.
+  - id: migrate
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        gcloud run jobs deploy ${_SERVICE}-migrate \
+          --image ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:${SHORT_SHA} \
+          --region ${_REGION} --service-account ${_RUNTIME_SA} \
+          --set-secrets /secrets/quizrush-env/latest=quizrush-env:latest \
+          --set-env-vars ENV_FILE=/secrets/quizrush-env/latest \
+          --command alembic --args upgrade,head \
+          --max-retries 1 --task-timeout 10m
+        gcloud run jobs execute ${_SERVICE}-migrate --region ${_REGION} --wait
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        VPC_FLAGS=""
+        if [ -n "${_VPC_CONNECTOR}" ]; then
+          VPC_FLAGS="--vpc-connector ${_VPC_CONNECTOR} --vpc-egress private-ranges-only"
+        fi
+
+        gcloud run deploy ${_SERVICE} \
+          --image ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/api:${SHORT_SHA} \
+          --region ${_REGION} --service-account ${_RUNTIME_SA} \
+          --platform managed --allow-unauthenticated \
+          $VPC_FLAGS \
+          --set-env-vars ENV=production,LOG_JSON=true,ENV_FILE=/secrets/quizrush-env/latest \
+          --set-secrets /secrets/quizrush-env/latest=quizrush-env:latest \
+          --cpu 1 --memory 512Mi \
+          --min-instances 1 --max-instances 10 \
+          --concurrency 250 \
+          --timeout 3600 \
+          --session-affinity
+
+        # --- why these numbers ---
+        # concurrency 250 : connections here are mostly-idle WebSockets, which is what asyncio is
+        #                   for. The default of 80 would scale out on connection count rather
+        #                   than on actual load.
+        # timeout 3600    : the request timeout caps WebSocket lifetime. A quiz outlasts the
+        #                   60s default many times over.
+        # min-instances 1 : a cold start during a live quiz is visible to every participant.
+        # session-affinity: best-effort stickiness. Not required for correctness — a reconnect
+        #                   to any instance resumes (docs/05 §5.2) — but it keeps a reconnecting
+        #                   client near a warm instance.
+
+timeout: 1200s

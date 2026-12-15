@@ -1,0 +1,59 @@
+# Frontend deploy: build the SPA and push it to Firebase Hosting.
+#
+#   gcloud builds submit --config cloudbuild.frontend.yaml \
+#     --substitutions=_API_URL=https://quizrush-api-xxxx.a.run.app
+#
+# Hosting rewrites /api/** to the Cloud Run service, so the browser sees ONE origin. That means
+# no CORS preflight and — the part that matters — the WebSocket upgrade goes through the same
+# host it does in local dev, so there is no environment where the socket path is untested.
+
+substitutions:
+  _API_URL: ""          # required: the Cloud Run URL, no trailing slash
+  _SITE: ""             # Firebase Hosting site id; defaults to the project id
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: install
+    name: node:22-slim
+    dir: frontend
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        corepack enable
+        pnpm install --frozen-lockfile
+
+  - id: build
+    name: node:22-slim
+    dir: frontend
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        corepack enable
+        # Left empty on purpose: the Hosting rewrite keeps the API same-origin, so the client's
+        # defaults ("/api/v1" and a ws:// derived from location.host) are already correct.
+        pnpm build
+
+  - id: deploy
+    name: node:22-slim
+    dir: frontend
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        SITE="${_SITE}"
+        if [ -z "$SITE" ]; then SITE="${PROJECT_ID}"; fi
+        test -n "${_API_URL}" || { echo "_API_URL is required"; exit 1; }
+
+        # Bake the Cloud Run service name into the rewrite before deploying.
+        sed -i "s|__API_SERVICE__|quizrush-api|g" firebase.json
+
+        npx --yes firebase-tools@latest deploy \
+          --only hosting \
+          --project "${PROJECT_ID}" \
+          --non-interactive
+
+timeout: 900s

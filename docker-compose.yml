@@ -1,0 +1,39 @@
+# Local dependencies. `make up` starts these; `make down` stops them.
+#
+# Ports are deliberately non-default (5433, 6380) so this never collides with a Postgres or
+# Redis you already run — a reviewer should not have to stop their own services to try this.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: quizrush-postgres
+    environment:
+      POSTGRES_USER: quizrush
+      POSTGRES_PASSWORD: quizrush
+      POSTGRES_DB: quizrush
+    ports:
+      - "5433:5432"
+    volumes:
+      - quizrush-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quizrush -d quizrush"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: quizrush-redis
+    # No persistence: everything in Redis is derived state that rebuilds from Postgres
+    # (ADR-004), so an AOF here would only buy slower restarts.
+    command: redis-server --save "" --appendonly no
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  quizrush-pgdata:

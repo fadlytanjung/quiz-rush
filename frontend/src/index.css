@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+/* Tailwind v4 keeps the theme in CSS rather than a JS config — one file to read, and the tokens
+   are available to plain CSS as custom properties too. */
+@theme {
+  --color-ink-950: #070b18;
+  --color-ink-900: #0b1020;
+  --color-ink-800: #141a30;
+  --color-ink-700: #1e2642;
+  --color-ink-600: #2c3557;
+
+  --color-brand-400: #7c9cff;
+  --color-brand-500: #5b7cfa;
+  --color-brand-600: #4460e0;
+
+  --color-mint-400: #35e0a1;
+  --color-mint-500: #14c98a;
+  --color-coral-400: #ff7a8a;
+  --color-coral-500: #f2556b;
+  --color-gold-400: #ffce4f;
+
+  --font-display: "Outfit", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background:
+      radial-gradient(1100px 600px at 12% -10%, rgba(91, 124, 250, 0.22), transparent 60%),
+      radial-gradient(900px 520px at 88% 0%, rgba(53, 224, 161, 0.14), transparent 55%),
+      var(--color-ink-950);
+    color: #e8ecf8;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Visible focus everywhere. A quiz is played fast and often on a keyboard. */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-400);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+@layer components {
+  .glass {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-ink-800) 92%, transparent),
+      color-mix(in srgb, var(--color-ink-900) 92%, transparent)
+    );
+    border: 1px solid color-mix(in srgb, white 9%, transparent);
+    box-shadow:
+      0 1px 0 0 color-mix(in srgb, white 6%, transparent) inset,
+      0 18px 40px -24px rgba(0, 0, 0, 0.9);
+  }
+}
+
+/* Every animation in the app is decorative. Honour the OS setting — a flashing leaderboard is a
+   genuine accessibility problem, not a preference. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
